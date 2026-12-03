@@ -1,105 +1,145 @@
+
 'use client'
 
 import { useEffect, useState } from 'react'
-import { supabase } from '../../lib/supabase'
+import { supabase } from '../lib/supabase'
 
-type Conversation = {
+type Listing = {
   id: string
-  buyer_id: string
-  seller_id: string
-  created_at: string
-  listings: { title: string } | null
+  title: string
+  price: number
+  city: string | null
+  category: string
+  condition: string
+  listing_images: { url: string; position: number }[]
 }
 
-type Last = {
-  conversation_id: string
-  body: string
-  created_at: string
+const conditions: Record<string, string> = {
+  new: 'Neuf',
+  very_good: 'Très bon état',
+  good: 'Bon état',
+  worn: 'Usé',
 }
 
-export default function Inbox() {
-  const [userId, setUserId] = useState<string | null>(null)
-  const [conversations, setConversations] = useState<Conversation[]>([])
-  const [last, setLast] = useState<Record<string, Last>>({})
-  const [info, setInfo] = useState('Chargement...')
+const categoryChoices = [
+  { value: 'all', label: 'Tout' },
+  { value: 'phone', label: 'Téléphones' },
+  { value: 'furniture', label: 'Meubles' },
+]
+
+export default function Home() {
+  const [listings, setListings] = useState<Listing[]>([])
+  const [message, setMessage] = useState('Chargement...')
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('all')
+  const [minPrice, setMinPrice] = useState('')
+  const [maxPrice, setMaxPrice] = useState('')
 
   useEffect(() => {
-    async function load() {
-      const { data: auth } = await supabase.auth.getUser()
-      if (!auth.user) {
-        setInfo('Connecte-toi d’abord sur /login')
-        return
-      }
-      setUserId(auth.user.id)
+    let cancelled = false
 
-      const { data, error } = await supabase
-        .from('conversations')
-        .select('id,buyer_id,seller_id,created_at,listings(title)')
-      if (error) {
-        setInfo('Erreur : ' + error.message)
-        return
-      }
-
-      const convs = (data ?? []) as unknown as Conversation[]
-      setConversations(convs)
-      if (convs.length === 0) {
-        setInfo('Aucune conversation pour le moment.')
-        return
-      }
-      setInfo('')
-
-      const { data: msgs } = await supabase
-        .from('messages')
-        .select('conversation_id,body,created_at')
-        .in('conversation_id', convs.map((c) => c.id))
+    const timer = setTimeout(async () => {
+      let q = supabase
+        .from('listings')
+        .select('id,title,price,city,category,condition,listing_images(url,position)')
+        .eq('status', 'active')
         .order('created_at', { ascending: false })
-        .limit(500)
 
-      const map: Record<string, Last> = {}
-      for (const m of (msgs ?? []) as Last[]) {
-        if (!map[m.conversation_id]) map[m.conversation_id] = m
+      if (category !== 'all') q = q.eq('category', category)
+      if (query.trim()) q = q.ilike('title', `%${query.trim()}%`)
+      if (minPrice) q = q.gte('price', Number(minPrice))
+      if (maxPrice) q = q.lte('price', Number(maxPrice))
+
+      const { data, error } = await q
+      if (cancelled) return
+
+      if (error) {
+        setMessage('Erreur : ' + error.message)
+        return
       }
-      setLast(map)
-    }
-    load()
-  }, [])
+      setListings((data ?? []) as Listing[])
+      setMessage(data && data.length > 0 ? '' : 'Aucune annonce ne correspond.')
+    }, 300)
 
-  const sorted = [...conversations].sort((a, b) => {
-    const da = last[a.id]?.created_at ?? a.created_at
-    const db = last[b.id]?.created_at ?? b.created_at
-    return db.localeCompare(da)
-  })
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [query, category, minPrice, maxPrice])
 
   return (
-    <main className="mx-auto max-w-xl p-6">
-      <a href="/" className="text-green-700">← Retour aux annonces</a>
-      <h1 className="mt-3 mb-4 text-2xl font-bold">Mes messages</h1>
+    <main className="mx-auto max-w-5xl p-6">
+      <header className="flex items-center justify-between mb-6">
+        <h1 className="text-2xl font-bold text-green-700">[Nom de l’app]</h1>
+        <nav className="flex gap-4 items-center">
+          <a href="/messages">Messages</a>
+          <a href="/login">Connexion</a>
+          <a href="/logout">Déconnexion</a>
+          <a href="/vendre" className="rounded-full bg-green-700 text-white px-5 py-2">
+            Vendre
+          </a>
+        </nav>
+      </header>
 
-      {info && <p>{info}</p>}
+      <input
+        className="w-full rounded-xl border p-3 mb-4"
+        placeholder="Rechercher un téléphone, un meuble…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
 
-      <div className="space-y-3">
-        {sorted.map((c) => {
-          const l = last[c.id]
+      <div className="mb-6 flex flex-wrap items-center gap-3">
+        {categoryChoices.map((c) => (
+          <button
+            key={c.value}
+            onClick={() => setCategory(c.value)}
+            className={
+              'rounded-full px-4 py-2 text-sm ' +
+              (category === c.value ? 'bg-green-700 text-white' : 'bg-gray-100')
+            }
+          >
+            {c.label}
+          </button>
+        ))}
+        <input
+          className="w-28 rounded-lg border p-2 text-sm"
+          type="number"
+          placeholder="Prix min"
+          value={minPrice}
+          onChange={(e) => setMinPrice(e.target.value)}
+        />
+        <input
+          className="w-28 rounded-lg border p-2 text-sm"
+          type="number"
+          placeholder="Prix max"
+          value={maxPrice}
+          onChange={(e) => setMaxPrice(e.target.value)}
+        />
+      </div>
+
+      <h2 className="text-xl font-semibold mb-4">Annonces</h2>
+      {message && <p>{message}</p>}
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+        {listings.map((l) => {
+          const cover = [...l.listing_images].sort((a, b) => a.position - b.position)[0]
           return (
-            <a
-              key={c.id}
-              href={`/messages/${c.id}`}
-              className="block rounded-xl border bg-white p-4 hover:bg-gray-50"
-            >
-              <div className="flex items-center justify-between">
-                <p className="font-semibold">{c.listings?.title ?? 'Annonce'}</p>
-                <span className="rounded-lg bg-gray-100 px-2 py-1 text-xs">
-                  {c.seller_id === userId ? 'Tu es le vendeur' : 'Tu es l’acheteur'}
-                </span>
-              </div>
-              <p className="mt-1 truncate text-gray-600">
-                {l ? l.body : 'Aucun message pour le moment'}
-              </p>
-              <p className="mt-1 text-xs text-gray-400">
-                {new Date(l?.created_at ?? c.created_at).toLocaleString('fr-FR', {
-                  dateStyle: 'short',
-                  timeStyle: 'short',
-                })}
+            <a key={l.id} href={`/annonce/${l.id}`} className="block space-y-1">
+              {cover ? (
+                <img
+                  src={cover.url}
+                  alt={l.title}
+                  className="h-40 w-full rounded-xl object-cover"
+                />
+              ) : (
+                <div className="h-40 rounded-xl bg-gray-200 flex items-center justify-center text-gray-500">
+                  Pas de photo
+                </div>
+              )}
+              <p className="font-semibold">{l.title}</p>
+              <p className="font-bold text-green-700">{l.price.toLocaleString('fr-FR')}</p>
+              <p className="text-sm text-gray-500">
+                {l.city ?? 'Ville non précisée'} · {conditions[l.condition]}
               </p>
             </a>
           )
